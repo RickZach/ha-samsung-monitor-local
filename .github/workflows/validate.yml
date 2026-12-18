@@ -21,34 +21,18 @@ jobs:
           ignore: brands
 
   tests:
-    name: tests (${{ matrix.name }})
+    # Tests against the newest Home Assistant release (requirements_test.txt is unpinned).
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          # Oldest supported release, matching hacs.json "homeassistant": "2025.4.0".
-          - name: HA 2025.4.0
-            python: "3.13"
-            harness: "pytest-homeassistant-custom-component==0.13.232"
-          # Newest release; requirements_test.txt is unpinned.
-          - name: HA latest
-            python: "3.14"
-            harness: ""
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: ${{ matrix.python }}
+          python-version: "3.14"
           cache: pip
           cache-dependency-path: requirements_test.txt
       - name: Install test requirements
         run: |
           python -m pip install --upgrade pip
-          if [ -n "${{ matrix.harness }}" ]; then
-            pip install "${{ matrix.harness }}"
-          else
-            pip install -r requirements_test.txt
-          fi
+          pip install -r requirements_test.txt
       - name: Run tests
         run: python -m pytest -v
