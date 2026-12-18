@@ -69,4 +69,4 @@ Copy `custom_components/samsung_monitor_local` into `/config/custom_components/`
 
 ## Requirements
 
-Home Assistant 2025.4 or newer. No extra Python packages.
+Home Assistant 2026.10 or newer. No extra Python packages.
