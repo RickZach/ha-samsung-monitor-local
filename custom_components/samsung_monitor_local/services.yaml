@@ -1,0 +1,38 @@
+launch_app:
+  fields:
+    config_entry_id:
+      required: true
+      selector:
+        config_entry:
+          integration: samsung_monitor_local
+    app_id:
+      required: false
+      example: "111299001912"
+      selector:
+        text:
+
+close_app:
+  fields:
+    config_entry_id:
+      required: true
+      selector:
+        config_entry:
+          integration: samsung_monitor_local
+    app_id:
+      required: false
+      example: "111299001912"
+      selector:
+        text:
+
+start:
+  fields:
+    config_entry_id:
+      required: true
+      selector:
+        config_entry:
+          integration: samsung_monitor_local
+    app_id:
+      required: false
+      example: "111299001912"
+      selector:
+        text:

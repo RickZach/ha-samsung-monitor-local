@@ -1,0 +1,138 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Connect to the monitor",
+        "description": "Make sure the monitor is turned on, then enter its IP address. It should have a fixed IP reservation on your router.",
+        "data": {
+          "host": "IP address"
+        }
+      },
+      "details": {
+        "title": "Found {model} at {host}",
+        "description": "The MAC address and broadcast address are used for Wake-on-LAN. Leave the MAC empty if you don't want the Wake and Start buttons.",
+        "data": {
+          "name": "Name",
+          "mac": "MAC address",
+          "broadcast_address": "Wake-on-LAN broadcast address"
+        },
+        "data_description": {
+          "broadcast_address": "The broadcast address of the monitor's own network (for example 10.0.20.255), so the packet reaches it across VLANs."
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Couldn't reach the monitor's API on port 8001. Is it on and is the IP right?",
+      "invalid_mac": "That doesn't look like a MAC address."
+    },
+    "abort": {
+      "already_configured": "This monitor is already set up. Its IP address has been updated."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Monitor options",
+        "data": {
+          "app_id": "Default app ID",
+          "app_name": "Default app name",
+          "auto_launch_delay": "Auto-launch delay",
+          "window_start": "Auto-launch window start",
+          "window_end": "Auto-launch window end"
+        },
+        "data_description": {
+          "app_id": "Tizen app ID. YouTube is 111299001912.",
+          "auto_launch_delay": "Seconds to wait after the monitor reports on before launching the app.",
+          "window_start": "Auto-launch only runs between these times. Clear both to allow it any time.",
+          "window_end": "Can be earlier than the start to cross midnight."
+        }
+      }
+    }
+  },
+  "entity": {
+    "binary_sensor": {
+      "power": {
+        "name": "Power"
+      }
+    },
+    "sensor": {
+      "power_state": {
+        "name": "Power state",
+        "state": {
+          "on": "On",
+          "standby": "Standby",
+          "offline": "Offline"
+        }
+      },
+      "app_state": {
+        "name": "{app} state",
+        "state": {
+          "foreground": "Foreground",
+          "background": "Background",
+          "not_running": "Not running",
+          "unknown": "Unknown"
+        }
+      }
+    },
+    "button": {
+      "wake": {
+        "name": "Wake"
+      },
+      "launch_app": {
+        "name": "Launch {app}"
+      },
+      "start": {
+        "name": "Wake and launch {app}"
+      }
+    },
+    "switch": {
+      "auto_launch": {
+        "name": "Auto-launch {app}"
+      }
+    }
+  },
+  "services": {
+    "launch_app": {
+      "name": "Launch app",
+      "description": "Launches an app on the monitor, or brings it to the front.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Monitor",
+          "description": "The monitor to control."
+        },
+        "app_id": {
+          "name": "App ID",
+          "description": "Tizen app ID. Leave empty to use the default app."
+        }
+      }
+    },
+    "close_app": {
+      "name": "Close app",
+      "description": "Closes an app on the monitor.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Monitor",
+          "description": "The monitor to control."
+        },
+        "app_id": {
+          "name": "App ID",
+          "description": "Tizen app ID. Leave empty to use the default app."
+        }
+      }
+    },
+    "start": {
+      "name": "Wake and launch",
+      "description": "Sends Wake-on-LAN if the monitor is off, waits until it reports on, then launches an app.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Monitor",
+          "description": "The monitor to control."
+        },
+        "app_id": {
+          "name": "App ID",
+          "description": "Tizen app ID. Leave empty to use the default app."
+        }
+      }
+    }
+  }
+}

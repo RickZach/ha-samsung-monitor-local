@@ -1,0 +1,21 @@
+{
+  "entity": {
+    "button": {
+      "wake": { "default": "mdi:power" },
+      "launch_app": { "default": "mdi:application-import" },
+      "start": { "default": "mdi:monitor-arrow-down" }
+    },
+    "sensor": {
+      "power_state": { "default": "mdi:monitor" },
+      "app_state": { "default": "mdi:application" }
+    },
+    "switch": {
+      "auto_launch": { "default": "mdi:rocket-launch" }
+    }
+  },
+  "services": {
+    "launch_app": { "service": "mdi:application-import" },
+    "close_app": { "service": "mdi:application-export" },
+    "start": { "service": "mdi:monitor-arrow-down" }
+  }
+}
