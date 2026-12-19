@@ -231,3 +231,52 @@ def test_magic_packet_bytes(monkeypatch):
     assert captured["data"][:6] == b"\xff" * 6
     assert captured["data"][6:12] == bytes.fromhex("543ad6f65572")
     assert len(captured["data"]) == 102
+
+
+async def test_auto_launch_retries(hass: HomeAssistant, aioclient_mock, monkeypatch) -> None:
+    monkeypatch.setattr("custom_components.samsung_monitor_local.coordinator.LAUNCH_RETRY_DELAY", 0)
+    mock_monitor(aioclient_mock, power="standby")
+    entry = await setup_entry(hass, {"window_start": "", "window_end": "", "auto_launch_delay": 0})
+    api = entry.runtime_data.api
+    attempts = {"n": 0}
+    real_launch = api.launch_app
+
+    async def flaky(app_id):
+        attempts["n"] += 1
+        if attempts["n"] < 3:
+            from custom_components.samsung_monitor_local.api import MonitorApiError
+            raise MonitorApiError("POST failed: TimeoutError")
+        await real_launch(app_id)
+
+    monkeypatch.setattr(api, "launch_app", flaky)
+    mock_monitor(aioclient_mock, power="on")
+    await tick(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert attempts["n"] == 3
+    assert len(posts(aioclient_mock)) == 1
+
+
+async def test_auto_launch_unknown_app_not_retried(
+    hass: HomeAssistant, aioclient_mock, monkeypatch, caplog
+) -> None:
+    monkeypatch.setattr("custom_components.samsung_monitor_local.coordinator.LAUNCH_RETRY_DELAY", 0)
+    mock_monitor(aioclient_mock, power="standby")
+    await setup_entry(hass, {"window_start": "", "window_end": "", "auto_launch_delay": 0})
+    aioclient_mock.clear_requests()
+    aioclient_mock.get(f"{BASE}/", json=device("on"))
+    aioclient_mock.get(f"{BASE}/applications/{APP}", status=404)
+    aioclient_mock.post(f"{BASE}/applications/{APP}", status=404)
+    await tick(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert len(posts(aioclient_mock)) == 1
+    assert "Auto-launch of YouTube failed: App" in caplog.text
+    assert "attempts" not in caplog.text
+
+
+async def test_timeout_error_has_message(hass: HomeAssistant, aioclient_mock) -> None:
+    from custom_components.samsung_monitor_local.api import MonitorApiError, SamsungMonitorApi
+    from homeassistant.helpers.aiohttp_client import async_get_clientsession
+    aioclient_mock.post(f"{BASE}/applications/{APP}", exc=TimeoutError())
+    api = SamsungMonitorApi(async_get_clientsession(hass), HOST)
+    with pytest.raises(MonitorApiError, match="TimeoutError"):
+        await api.launch_app(APP)

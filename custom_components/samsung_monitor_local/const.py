@@ -27,6 +27,10 @@ DEFAULT_WINDOW_END: Final = "11:00:00"
 API_PORT: Final = 8001
 WOL_PORT: Final = 9
 REQUEST_TIMEOUT: Final = 3
+# Launching an app right after power-on can take several seconds to answer
+LAUNCH_TIMEOUT: Final = 10
+LAUNCH_ATTEMPTS: Final = 5
+LAUNCH_RETRY_DELAY: Final = 3
 SCAN_INTERVAL: Final = timedelta(seconds=10)
 
 # How long the "start" action waits for the monitor to report on after waking it
