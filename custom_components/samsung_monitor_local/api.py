@@ -11,6 +11,7 @@ import aiohttp
 
 from .const import (
     API_PORT,
+    LAUNCH_TIMEOUT,
     POWER_OFFLINE,
     POWER_ON,
     POWER_STANDBY,
@@ -60,15 +61,18 @@ class SamsungMonitorApi:
         self.host = host
         self._base = f"http://{host}:{API_PORT}/api/v2"
 
-    async def _request(self, method: str, path: str) -> aiohttp.ClientResponse:
+    async def _request(
+        self, method: str, path: str, timeout: float = REQUEST_TIMEOUT
+    ) -> aiohttp.ClientResponse:
         url = f"{self._base}{path}"
         try:
-            async with asyncio.timeout(REQUEST_TIMEOUT):
+            async with asyncio.timeout(timeout):
                 resp = await self._session.request(method, url)
                 await resp.read()
                 return resp
         except (aiohttp.ClientError, TimeoutError, OSError) as err:
-            raise MonitorApiError(f"{method} {url} failed: {err}") from err
+            detail = str(err) or type(err).__name__  # TimeoutError has no message
+            raise MonitorApiError(f"{method} {url} failed: {detail}") from err
 
     async def get_device_info(self) -> dict[str, Any]:
         """Return the /api/v2/ document. Raises MonitorApiError if unreachable."""
@@ -107,7 +111,7 @@ class SamsungMonitorApi:
 
     async def launch_app(self, app_id: str) -> None:
         """Launch (or bring to the front) an app."""
-        resp = await self._request("POST", f"/applications/{app_id}")
+        resp = await self._request("POST", f"/applications/{app_id}", LAUNCH_TIMEOUT)
         if resp.status == 404:
             raise AppNotFoundError(f"App {app_id} not found on {self.host}")
         if resp.status not in (200, 201):

@@ -34,6 +34,8 @@ from .const import (
     DEFAULT_WINDOW_END,
     DEFAULT_WINDOW_START,
     DOMAIN,
+    LAUNCH_ATTEMPTS,
+    LAUNCH_RETRY_DELAY,
     POWER_OFFLINE,
     POWER_ON,
     SCAN_INTERVAL,
@@ -157,13 +159,43 @@ class SamsungMonitorCoordinator(DataUpdateCoordinator[MonitorData]):
             return start <= now < end
         return now >= start or now < end  # window crosses midnight
 
+    async def _launch_with_retry(self, app_id: str) -> None:
+        """Launch an app, retrying while the monitor finishes waking up.
+
+        Right after power-on the API can report on before it's ready to launch apps,
+        so a first attempt may time out or be refused.
+        """
+        for attempt in range(1, LAUNCH_ATTEMPTS + 1):
+            try:
+                await self.api.launch_app(app_id)
+            except AppNotFoundError:
+                raise
+            except MonitorApiError as err:
+                if attempt == LAUNCH_ATTEMPTS:
+                    raise
+                _LOGGER.debug(
+                    "Launch attempt %s/%s failed, retrying in %ss: %s",
+                    attempt, LAUNCH_ATTEMPTS, LAUNCH_RETRY_DELAY, err,
+                )
+                await asyncio.sleep(LAUNCH_RETRY_DELAY)
+            else:
+                if attempt > 1:
+                    _LOGGER.debug("Launch succeeded on attempt %s", attempt)
+                return
+
     async def _auto_launch(self) -> None:
         delay = self.config_entry.options.get(CONF_AUTO_LAUNCH_DELAY, DEFAULT_AUTO_LAUNCH_DELAY)
         await asyncio.sleep(delay)
         try:
-            await self.api.launch_app(self.app_id)
-        except MonitorApiError as err:
+            await self._launch_with_retry(self.app_id)
+        except AppNotFoundError as err:
+            # Not retried, so don't claim it was tried LAUNCH_ATTEMPTS times
             _LOGGER.warning("Auto-launch of %s failed: %s", self.app_name, err)
+            return
+        except MonitorApiError as err:
+            _LOGGER.warning(
+                "Auto-launch of %s failed after %s attempts: %s", self.app_name, LAUNCH_ATTEMPTS, err
+            )
             return
         _LOGGER.info("Auto-launched %s on %s", self.app_name, self.api.host)
         await self.async_request_refresh()
@@ -205,4 +237,8 @@ class SamsungMonitorCoordinator(DataUpdateCoordinator[MonitorData]):
             await asyncio.sleep(
                 self.config_entry.options.get(CONF_AUTO_LAUNCH_DELAY, DEFAULT_AUTO_LAUNCH_DELAY)
             )
-        await self.async_launch_app(app_id)
+        try:
+            await self._launch_with_retry(app_id or self.app_id)
+        except MonitorApiError as err:
+            raise HomeAssistantError(f"Couldn't launch app: {err}") from err
+        await self.async_request_refresh()
