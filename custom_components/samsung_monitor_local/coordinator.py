@@ -15,7 +15,13 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from homeassistant.util import dt as dt_util
 
-from .api import AppNotFoundError, MonitorApiError, SamsungMonitorApi
+from .api import (
+    AppNotFoundError,
+    MonitorApiError,
+    RemoteDeniedError,
+    SamsungMonitorApi,
+    parse_keys,
+)
 from .const import (
     APP_BACKGROUND,
     APP_FOREGROUND,
@@ -25,12 +31,16 @@ from .const import (
     CONF_APP_NAME,
     CONF_AUTO_LAUNCH_DELAY,
     CONF_BROADCAST_ADDRESS,
+    CONF_LAUNCH_KEYS,
+    CONF_LAUNCH_KEYS_DELAY,
     CONF_MAC,
+    CONF_REMOTE_TOKEN,
     CONF_WINDOW_END,
     CONF_WINDOW_START,
     DEFAULT_APP_ID,
     DEFAULT_APP_NAME,
     DEFAULT_AUTO_LAUNCH_DELAY,
+    DEFAULT_LAUNCH_KEYS_DELAY,
     DEFAULT_WINDOW_END,
     DEFAULT_WINDOW_START,
     DOMAIN,
@@ -89,6 +99,7 @@ class SamsungMonitorCoordinator(DataUpdateCoordinator[MonitorData]):
         self.auto_launch_enabled = True
         self._previous_power: str | None = None
         self._auto_launch_task: asyncio.Task | None = None
+        self._launch_keys_task: asyncio.Task | None = None
 
     # ---- options -------------------------------------------------------
 
@@ -99,6 +110,10 @@ class SamsungMonitorCoordinator(DataUpdateCoordinator[MonitorData]):
     @property
     def app_name(self) -> str:
         return self.config_entry.options.get(CONF_APP_NAME, DEFAULT_APP_NAME)
+
+    @property
+    def launch_keys(self) -> list[str]:
+        return parse_keys(self.config_entry.options.get(CONF_LAUNCH_KEYS, ""))
 
     @property
     def mac(self) -> str | None:
@@ -159,6 +174,62 @@ class SamsungMonitorCoordinator(DataUpdateCoordinator[MonitorData]):
             return start <= now < end
         return now >= start or now < end  # window crosses midnight
 
+    async def _launch(self, app_id: str, *, retry: bool) -> None:
+        """Launch an app, then press the configured keys if this started the default app."""
+        # Check before launching: if the app is already running, there's no profile
+        # screen, and a key press could pause what's playing.
+        press_keys = (
+            bool(self.launch_keys)
+            and app_id == self.app_id
+            and not await self._app_running(app_id)
+        )
+        if retry:
+            await self._launch_with_retry(app_id)
+        else:
+            await self.api.launch_app(app_id)
+        # Auto-launch and the start action can overlap; only press the keys once
+        if press_keys and (self._launch_keys_task is None or self._launch_keys_task.done()):
+            self._launch_keys_task = self.config_entry.async_create_background_task(
+                self.hass, self._press_launch_keys(), f"{DOMAIN} launch keys"
+            )
+
+    async def _app_running(self, app_id: str) -> bool:
+        try:
+            app = await self.api.get_app(app_id)
+        except MonitorApiError as err:
+            # Usual right after power-on, when the app won't be running yet
+            _LOGGER.debug("App status check before launch failed: %s", err)
+            return False
+        return bool(app.get("running") or app.get("visible"))
+
+    async def _press_launch_keys(self) -> None:
+        options = self.config_entry.options
+        await asyncio.sleep(options.get(CONF_LAUNCH_KEYS_DELAY, DEFAULT_LAUNCH_KEYS_DELAY))
+        token = self.config_entry.data.get(CONF_REMOTE_TOKEN)
+        try:
+            app = await self.api.get_app(self.app_id)
+            if not app.get("visible"):
+                _LOGGER.info("Not pressing keys: %s isn't on screen", self.app_name)
+                return
+            new_token = await self.api.send_keys(self.launch_keys, token)
+        except RemoteDeniedError as err:
+            new_token = None  # so the next attempt asks again
+            _LOGGER.warning(
+                "Couldn't press keys after launching %s: %s. Allow it in the monitor's "
+                "device connection settings",
+                self.app_name, err,
+            )
+        except MonitorApiError as err:
+            _LOGGER.warning("Couldn't press keys after launching %s: %s", self.app_name, err)
+            return
+        else:
+            _LOGGER.debug("Pressed %s after launching %s", self.launch_keys, self.app_name)
+        if new_token != token:
+            self.hass.config_entries.async_update_entry(
+                self.config_entry,
+                data={**self.config_entry.data, CONF_REMOTE_TOKEN: new_token},
+            )
+
     async def _launch_with_retry(self, app_id: str) -> None:
         """Launch an app, retrying while the monitor finishes waking up.
 
@@ -187,7 +258,7 @@ class SamsungMonitorCoordinator(DataUpdateCoordinator[MonitorData]):
         delay = self.config_entry.options.get(CONF_AUTO_LAUNCH_DELAY, DEFAULT_AUTO_LAUNCH_DELAY)
         await asyncio.sleep(delay)
         try:
-            await self._launch_with_retry(self.app_id)
+            await self._launch(self.app_id, retry=True)
         except AppNotFoundError as err:
             # Not retried, so don't claim it was tried LAUNCH_ATTEMPTS times
             _LOGGER.warning("Auto-launch of %s failed: %s", self.app_name, err)
@@ -204,7 +275,7 @@ class SamsungMonitorCoordinator(DataUpdateCoordinator[MonitorData]):
 
     async def async_launch_app(self, app_id: str | None = None) -> None:
         try:
-            await self.api.launch_app(app_id or self.app_id)
+            await self._launch(app_id or self.app_id, retry=False)
         except MonitorApiError as err:
             raise HomeAssistantError(f"Couldn't launch app: {err}") from err
         await self.async_request_refresh()
@@ -238,7 +309,7 @@ class SamsungMonitorCoordinator(DataUpdateCoordinator[MonitorData]):
                 self.config_entry.options.get(CONF_AUTO_LAUNCH_DELAY, DEFAULT_AUTO_LAUNCH_DELAY)
             )
         try:
-            await self._launch_with_retry(app_id or self.app_id)
+            await self._launch(app_id or self.app_id, retry=True)
         except MonitorApiError as err:
             raise HomeAssistantError(f"Couldn't launch app: {err}") from err
         await self.async_request_refresh()

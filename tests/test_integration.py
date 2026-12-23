@@ -280,3 +280,199 @@ async def test_timeout_error_has_message(hass: HomeAssistant, aioclient_mock) ->
     api = SamsungMonitorApi(async_get_clientsession(hass), HOST)
     with pytest.raises(MonitorApiError, match="TimeoutError"):
         await api.launch_app(APP)
+
+
+KEY_OPTIONS = {
+    "window_start": "", "window_end": "", "auto_launch_delay": 0,
+    "launch_keys": "KEY_RIGHT, KEY_ENTER", "launch_keys_delay": 0,
+}
+
+
+def record_keys(monkeypatch, entry, *, result="new-token"):
+    """Replace send_keys and return the list of (keys, token) calls."""
+    sent = []
+
+    async def fake_send(keys, token=None):
+        sent.append((keys, token))
+        if isinstance(result, Exception):
+            raise result
+        return result
+
+    monkeypatch.setattr(entry.runtime_data.api, "send_keys", fake_send)
+    return sent
+
+
+def app_opens_on_launch(monkeypatch, entry, *, visible=True):
+    """Report the app as stopped until it's launched."""
+    launched = []
+
+    async def launch(app_id):
+        launched.append(app_id)
+
+    async def get_app(app_id):
+        return {"running": bool(launched), "visible": bool(launched) and visible}
+
+    monkeypatch.setattr(entry.runtime_data.api, "launch_app", launch)
+    monkeypatch.setattr(entry.runtime_data.api, "get_app", get_app)
+    return launched
+
+
+async def press_launch(hass):
+    await hass.services.async_call("button", "press", {"entity_id": "button.office_tv_launch_youtube"}, blocking=True)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+
+async def test_keys_pressed_after_launch_and_token_saved(hass: HomeAssistant, aioclient_mock, monkeypatch) -> None:
+    mock_monitor(aioclient_mock, power="on")
+    entry = await setup_entry(hass, KEY_OPTIONS)
+    coordinator = entry.runtime_data
+    sent = record_keys(monkeypatch, entry)
+    app_opens_on_launch(monkeypatch, entry)
+    await press_launch(hass)
+    assert sent == [(["KEY_RIGHT", "KEY_ENTER"], None)]
+    assert entry.data["remote_token"] == "new-token"
+    assert entry.data["host"] == HOST
+    assert entry.runtime_data is coordinator  # saving the token must not reload the entry
+
+
+async def test_keys_pressed_after_auto_launch(hass: HomeAssistant, aioclient_mock, monkeypatch) -> None:
+    mock_monitor(aioclient_mock, power="standby")
+    entry = await setup_entry(hass, KEY_OPTIONS)
+    sent = record_keys(monkeypatch, entry)
+    app_opens_on_launch(monkeypatch, entry)
+    mock_monitor(aioclient_mock, power="on")
+    await tick(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert len(sent) == 1
+
+
+async def test_no_keys_when_app_already_running(hass: HomeAssistant, aioclient_mock, monkeypatch) -> None:
+    mock_monitor(aioclient_mock, power="on", app={"running": True, "visible": True})
+    entry = await setup_entry(hass, KEY_OPTIONS)
+    sent = record_keys(monkeypatch, entry)
+    await press_launch(hass)
+    assert len(posts(aioclient_mock)) == 1
+    assert sent == []
+
+
+async def test_no_keys_when_app_not_on_screen(hass: HomeAssistant, aioclient_mock, monkeypatch) -> None:
+    mock_monitor(aioclient_mock, power="on")
+    entry = await setup_entry(hass, KEY_OPTIONS)
+    sent = record_keys(monkeypatch, entry)
+    launched = app_opens_on_launch(monkeypatch, entry, visible=False)
+    await press_launch(hass)
+    assert launched == [APP]
+    assert sent == []
+
+
+async def test_no_keys_by_default(hass: HomeAssistant, aioclient_mock, monkeypatch) -> None:
+    mock_monitor(aioclient_mock, power="on")
+    entry = await setup_entry(hass)
+    sent = record_keys(monkeypatch, entry)
+    launched = app_opens_on_launch(monkeypatch, entry)
+    await press_launch(hass)
+    assert launched == [APP]
+    assert sent == []
+
+
+async def test_no_keys_for_other_apps(hass: HomeAssistant, aioclient_mock, monkeypatch) -> None:
+    mock_monitor(aioclient_mock, power="on")
+    entry = await setup_entry(hass, KEY_OPTIONS)
+    sent = record_keys(monkeypatch, entry)
+    launched = app_opens_on_launch(monkeypatch, entry)
+    await hass.services.async_call(
+        DOMAIN, "launch_app", {"config_entry_id": entry.entry_id, "app_id": "other"}, blocking=True
+    )
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert launched == ["other"]
+    assert sent == []
+
+
+async def test_denied_remote_forgets_token(hass: HomeAssistant, aioclient_mock, monkeypatch, caplog) -> None:
+    from custom_components.samsung_monitor_local.api import RemoteDeniedError
+    mock_monitor(aioclient_mock, power="on")
+    entry = await setup_entry(hass, KEY_OPTIONS)
+    hass.config_entries.async_update_entry(entry, data={**entry.data, "remote_token": "old"})
+    sent = record_keys(monkeypatch, entry, result=RemoteDeniedError("The monitor denied remote access"))
+    app_opens_on_launch(monkeypatch, entry)
+    await press_launch(hass)
+    assert sent[0][1] == "old"
+    assert entry.data["remote_token"] is None
+    assert "denied remote access" in caplog.text
+
+
+async def test_options_flow_keys(hass: HomeAssistant, aioclient_mock) -> None:
+    mock_monitor(aioclient_mock, power="on")
+    entry = await setup_entry(hass)
+    coordinator = entry.runtime_data
+    base = {"app_id": APP, "app_name": "YouTube", "auto_launch_delay": 5}
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {**base, "launch_keys": "enter"})
+    assert result["errors"] == {"launch_keys": "invalid_keys"}
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {**base, "launch_keys": "key_right key_enter"}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert entry.options["launch_keys"] == "KEY_RIGHT, KEY_ENTER"
+    await hass.async_block_till_done()
+    assert entry.runtime_data is not coordinator  # changing options still reloads
+
+
+class FakeRemote:
+    """Stands in for the aiohttp session and the monitor's remote websocket."""
+
+    def __init__(self, *events):
+        self.events = events
+        self.sent = []
+        self.url = self.params = None
+
+    def ws_connect(self, url, *, params, ssl):
+        self.url, self.params = url, params
+        return self
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *exc):
+        return None
+
+    async def __aiter__(self):
+        import json
+
+        import aiohttp
+        for event in self.events:
+            yield aiohttp.WSMessage(aiohttp.WSMsgType.TEXT, json.dumps(event), None)
+
+    async def send_json(self, data):
+        self.sent.append(data["params"]["DataOfCmd"])
+
+
+async def test_send_keys(monkeypatch) -> None:
+    from custom_components.samsung_monitor_local import api
+    monkeypatch.setattr(api, "KEY_DELAY", 0)
+    remote = FakeRemote({"event": "ed.other"}, {"event": "ms.channel.connect", "data": {"token": 123}})
+    assert await api.SamsungMonitorApi(remote, HOST).send_keys(["KEY_RIGHT", "KEY_ENTER"]) == "123"
+    assert remote.url == f"wss://{HOST}:8002/api/v2/channels/samsung.remote.control"
+    assert "token" not in remote.params
+    assert remote.sent == ["KEY_RIGHT", "KEY_ENTER"]
+
+    # A known token is sent, and kept when the monitor doesn't issue a new one
+    remote = FakeRemote({"event": "ms.channel.connect", "data": {}})
+    assert await api.SamsungMonitorApi(remote, HOST).send_keys(["KEY_ENTER"], "123") == "123"
+    assert remote.params["token"] == "123"
+
+
+@pytest.mark.parametrize(
+    ("events", "match"),
+    [
+        ([{"event": "ms.channel.unauthorized"}], "denied"),
+        ([{"event": "ms.channel.timeOut"}], "Allow prompt"),
+        ([], "closed"),
+    ],
+)
+async def test_send_keys_refused(events, match) -> None:
+    from custom_components.samsung_monitor_local.api import MonitorApiError, SamsungMonitorApi
+    remote = FakeRemote(*events)
+    with pytest.raises(MonitorApiError, match=match):
+        await SamsungMonitorApi(remote, HOST).send_keys(["KEY_ENTER"])
+    assert remote.sent == []
