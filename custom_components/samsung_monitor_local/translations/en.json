@@ -38,15 +38,22 @@
           "app_name": "Default app name",
           "auto_launch_delay": "Auto-launch delay",
           "window_start": "Auto-launch window start",
-          "window_end": "Auto-launch window end"
+          "window_end": "Auto-launch window end",
+          "launch_keys": "Keys to press after launch",
+          "launch_keys_delay": "Delay before pressing keys"
         },
         "data_description": {
           "app_id": "Tizen app ID. YouTube is 111299001912.",
           "auto_launch_delay": "Seconds to wait after the monitor reports on before launching the app.",
           "window_start": "Auto-launch only runs between these times. Clear both to allow it any time.",
-          "window_end": "Can be earlier than the start to cross midnight."
+          "window_end": "Can be earlier than the start to cross midnight.",
+          "launch_keys": "Remote keys to press once the default app opens, separated by commas. KEY_ENTER picks the highlighted YouTube profile; KEY_RIGHT, KEY_ENTER picks the one to its right. Leave empty to turn this off. The first time, choose Allow on the monitor.",
+          "launch_keys_delay": "Seconds to wait for the app to load before pressing the keys."
         }
       }
+    },
+    "error": {
+      "invalid_keys": "Key names start with KEY_, for example KEY_ENTER."
     }
   },
   "entity": {

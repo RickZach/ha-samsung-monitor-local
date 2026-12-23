@@ -6,24 +6,33 @@ from typing import Any
 
 import voluptuous as vol
 
-from homeassistant.config_entries import ConfigFlow, ConfigFlowResult, OptionsFlow
+from homeassistant.config_entries import ConfigFlow, ConfigFlowResult, OptionsFlowWithReload
 from homeassistant.const import CONF_HOST
 from homeassistant.core import callback
 from homeassistant.helpers import selector
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
-from .api import MonitorApiError, SamsungMonitorApi, default_broadcast, normalize_mac
+from .api import (
+    MonitorApiError,
+    SamsungMonitorApi,
+    default_broadcast,
+    normalize_mac,
+    parse_keys,
+)
 from .const import (
     CONF_APP_ID,
     CONF_APP_NAME,
     CONF_AUTO_LAUNCH_DELAY,
     CONF_BROADCAST_ADDRESS,
+    CONF_LAUNCH_KEYS,
+    CONF_LAUNCH_KEYS_DELAY,
     CONF_MAC,
     CONF_WINDOW_END,
     CONF_WINDOW_START,
     DEFAULT_APP_ID,
     DEFAULT_APP_NAME,
     DEFAULT_AUTO_LAUNCH_DELAY,
+    DEFAULT_LAUNCH_KEYS_DELAY,
     DEFAULT_WINDOW_END,
     DEFAULT_WINDOW_START,
     DOMAIN,
@@ -107,21 +116,28 @@ class SamsungMonitorConfigFlow(ConfigFlow, domain=DOMAIN):
         )
 
 
-class SamsungMonitorOptionsFlow(OptionsFlow):
-    """Default app, auto-launch delay and time window."""
+class SamsungMonitorOptionsFlow(OptionsFlowWithReload):
+    """Default app, auto-launch delay and time window, and keys to press after launch."""
 
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        errors: dict[str, str] = {}
         if user_input is not None:
             # Empty time fields mean "no window"; store them as empty strings.
             user_input.setdefault(CONF_WINDOW_START, "")
             user_input.setdefault(CONF_WINDOW_END, "")
-            return self.async_create_entry(data=user_input)
+            user_input.setdefault(CONF_LAUNCH_KEYS, "")
+            try:
+                user_input[CONF_LAUNCH_KEYS] = ", ".join(parse_keys(user_input[CONF_LAUNCH_KEYS]))
+            except ValueError:
+                errors[CONF_LAUNCH_KEYS] = "invalid_keys"
+            else:
+                return self.async_create_entry(data=user_input)
 
-        opts = self.config_entry.options
+        opts = user_input or self.config_entry.options
         start = opts.get(CONF_WINDOW_START, DEFAULT_WINDOW_START)
         end = opts.get(CONF_WINDOW_END, DEFAULT_WINDOW_END)
 
-        def _time_key(key: str, value: str) -> vol.Optional:
+        def _optional_key(key: str, value: str) -> vol.Optional:
             if value:
                 return vol.Optional(key, description={"suggested_value": value})
             return vol.Optional(key)
@@ -139,8 +155,18 @@ class SamsungMonitorOptionsFlow(OptionsFlow):
                         mode=selector.NumberSelectorMode.BOX,
                     )
                 ),
-                _time_key(CONF_WINDOW_START, start): selector.TimeSelector(),
-                _time_key(CONF_WINDOW_END, end): selector.TimeSelector(),
+                _optional_key(CONF_WINDOW_START, start): selector.TimeSelector(),
+                _optional_key(CONF_WINDOW_END, end): selector.TimeSelector(),
+                _optional_key(CONF_LAUNCH_KEYS, opts.get(CONF_LAUNCH_KEYS, "")): str,
+                vol.Required(
+                    CONF_LAUNCH_KEYS_DELAY,
+                    default=opts.get(CONF_LAUNCH_KEYS_DELAY, DEFAULT_LAUNCH_KEYS_DELAY),
+                ): selector.NumberSelector(
+                    selector.NumberSelectorConfig(
+                        min=0, max=60, step=1, unit_of_measurement="s",
+                        mode=selector.NumberSelectorMode.BOX,
+                    )
+                ),
             }
         )
-        return self.async_show_form(step_id="init", data_schema=schema)
+        return self.async_show_form(step_id="init", data_schema=schema, errors=errors)

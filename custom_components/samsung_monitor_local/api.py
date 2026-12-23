@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import logging
+import re
 import socket
 from typing import Any
 
@@ -11,10 +13,14 @@ import aiohttp
 
 from .const import (
     API_PORT,
+    KEY_DELAY,
     LAUNCH_TIMEOUT,
     POWER_OFFLINE,
     POWER_ON,
     POWER_STANDBY,
+    REMOTE_NAME,
+    REMOTE_PORT,
+    REMOTE_TIMEOUT,
     REQUEST_TIMEOUT,
     WOL_PORT,
 )
@@ -28,6 +34,19 @@ class MonitorApiError(Exception):
 
 class AppNotFoundError(MonitorApiError):
     """Raised when the monitor doesn't know the requested app ID."""
+
+
+class RemoteDeniedError(MonitorApiError):
+    """Raised when the monitor refuses remote keys."""
+
+
+def parse_keys(value: str) -> list[str]:
+    """Split "KEY_LEFT, KEY_ENTER" into key names, or raise ValueError."""
+    keys = value.upper().replace(",", " ").split()
+    for key in keys:
+        if not re.fullmatch(r"KEY_[A-Z0-9_]+", key):
+            raise ValueError(f"Invalid key name: {key}")
+    return keys
 
 
 def normalize_mac(mac: str) -> str:
@@ -124,6 +143,58 @@ class SamsungMonitorApi:
             raise AppNotFoundError(f"App {app_id} not found on {self.host}")
         if resp.status not in (200, 201):
             raise MonitorApiError(f"Close returned HTTP {resp.status}")
+
+    async def send_keys(self, keys: list[str], token: str | None = None) -> str | None:
+        """Press remote keys in order. Returns the token to use next time.
+
+        Without a valid token the monitor shows an Allow prompt and waits for an answer.
+        """
+        url = f"wss://{self.host}:{REMOTE_PORT}/api/v2/channels/samsung.remote.control"
+        params = {"name": base64.b64encode(REMOTE_NAME.encode()).decode()}
+        if token:
+            params["token"] = token
+        try:
+            # The monitor uses a self-signed certificate, so it can't be verified
+            async with (
+                asyncio.timeout(REMOTE_TIMEOUT + KEY_DELAY * len(keys)),
+                self._session.ws_connect(url, params=params, ssl=False) as ws,
+            ):
+                token = await self._wait_until_allowed(ws) or token
+                for key in keys:
+                    await ws.send_json(
+                        {
+                            "method": "ms.remote.control",
+                            "params": {
+                                "Cmd": "Click",
+                                "DataOfCmd": key,
+                                "Option": "false",
+                                "TypeOfRemote": "SendRemoteKey",
+                            },
+                        }
+                    )
+                    # Also needed after the last key: closing at once can drop it
+                    await asyncio.sleep(KEY_DELAY)
+        except (aiohttp.ClientError, TimeoutError, OSError, ValueError) as err:
+            # Leave the URL out: aiohttp errors can include it, and it holds the token
+            raise MonitorApiError(f"Remote connection failed: {type(err).__name__}") from err
+        return token
+
+    @staticmethod
+    async def _wait_until_allowed(ws: aiohttp.ClientWebSocketResponse) -> str | None:
+        """Wait for the monitor to accept the connection. Returns a new token if it sent one."""
+        async for msg in ws:
+            if msg.type is not aiohttp.WSMsgType.TEXT:
+                continue
+            message = msg.json()
+            event = message.get("event")
+            if event == "ms.channel.connect":
+                new_token = (message.get("data") or {}).get("token")
+                return str(new_token) if new_token else None
+            if event == "ms.channel.unauthorized":
+                raise RemoteDeniedError("The monitor denied remote access")
+            if event == "ms.channel.timeOut":
+                raise MonitorApiError("Nobody answered the Allow prompt on the monitor")
+        raise MonitorApiError("The monitor closed the remote connection")
 
     @staticmethod
     async def wake(loop: asyncio.AbstractEventLoop, mac: str, broadcast: str) -> None:

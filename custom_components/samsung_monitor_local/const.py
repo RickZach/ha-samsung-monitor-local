@@ -10,6 +10,7 @@ DOMAIN: Final = "samsung_monitor_local"
 # Config entry data
 CONF_MAC: Final = "mac"
 CONF_BROADCAST_ADDRESS: Final = "broadcast_address"
+CONF_REMOTE_TOKEN: Final = "remote_token"  # saved after the monitor allows remote keys
 
 # Options
 CONF_APP_ID: Final = "app_id"
@@ -17,12 +18,15 @@ CONF_APP_NAME: Final = "app_name"
 CONF_AUTO_LAUNCH_DELAY: Final = "auto_launch_delay"
 CONF_WINDOW_START: Final = "window_start"
 CONF_WINDOW_END: Final = "window_end"
+CONF_LAUNCH_KEYS: Final = "launch_keys"
+CONF_LAUNCH_KEYS_DELAY: Final = "launch_keys_delay"
 
 DEFAULT_APP_ID: Final = "111299001912"  # YouTube on Tizen
 DEFAULT_APP_NAME: Final = "YouTube"
 DEFAULT_AUTO_LAUNCH_DELAY: Final = 3
 DEFAULT_WINDOW_START: Final = "05:00:00"
 DEFAULT_WINDOW_END: Final = "11:00:00"
+DEFAULT_LAUNCH_KEYS_DELAY: Final = 8
 
 API_PORT: Final = 8001
 WOL_PORT: Final = 9
@@ -31,6 +35,13 @@ REQUEST_TIMEOUT: Final = 3
 LAUNCH_TIMEOUT: Final = 10
 LAUNCH_ATTEMPTS: Final = 5
 LAUNCH_RETRY_DELAY: Final = 3
+
+# Remote keys go over a separate websocket, which the monitor asks the user to allow once
+REMOTE_PORT: Final = 8002
+REMOTE_NAME: Final = "Samsung Monitor Local"  # shown in the monitor's Allow prompt
+REMOTE_TIMEOUT: Final = 40  # includes time to answer the Allow prompt
+KEY_DELAY: Final = 1
+
 SCAN_INTERVAL: Final = timedelta(seconds=10)
 
 # How long the "start" action waits for the monitor to report on after waking it

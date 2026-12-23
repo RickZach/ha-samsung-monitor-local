@@ -1,7 +1,7 @@
 # Samsung Smart Monitor Local
 
 A small Home Assistant custom integration for Samsung smart monitors and Tizen TVs that uses the
-device's **local** API (port 8001) and Wake-on-LAN. No SmartThings, no cloud.
+device's **local** API (ports 8001 and 8002) and Wake-on-LAN. No SmartThings, no cloud.
 
 Built for a Samsung M7 (LS43AM702UNXZA) that powers up to an HDMI "no signal" countdown. The local
 API is reachable during that countdown, and launching an app over it skips straight past the
@@ -54,6 +54,23 @@ Copy `custom_components/samsung_monitor_local` into `/config/custom_components/`
    network (for example `10.0.20.255`), so the packet reaches it from Home Assistant.
 4. Open **Configure** on the entry to set the default app, the auto-launch delay and the time window
    (default 05:00–11:00; clear both times to allow any time).
+
+### Pick a YouTube profile automatically
+
+If YouTube opens on its "Who's watching" screen, the integration can choose your profile. In
+**Configure**, set **Keys to press after launch**:
+
+- `KEY_ENTER` if your profile is the one already highlighted
+- `KEY_RIGHT, KEY_ENTER` if yours is one to the right (or `KEY_LEFT`)
+
+The first time, the monitor asks whether to allow **Samsung Monitor Local**. Choose **Allow** with the
+remote within about 30 seconds. If the keys arrive before the profile screen is ready, increase
+**Delay before pressing keys** (default 8 seconds).
+
+The keys are only pressed when the default app wasn't already running and is on screen, so they won't
+pause a video. The integration can't see the profile screen itself: if YouTube stops showing it, clear
+this option, or Enter will select whatever is highlighted. Home Assistant needs to reach the monitor on
+TCP port 8002 for this.
 
 ## Notes
 
